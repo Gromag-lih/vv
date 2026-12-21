@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Biceps Coach — Анализ техники подъёма на бицепс по видео</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <!-- MediaPipe Pose & Drawing Utils -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            neon: {
+              green: '#22c55e',
+              lime: '#84cc16',
+              blue: '#38bdf8',
+              cyan: '#06b6d4',
+            },
+            dark: {
+              950: '#070b14',
+              900: '#0d1322',
+              800: '#141e33',
+              700: '#1e2c48',
+            }
+          },
+          boxShadow: {
+            'neon-green': '0 0 24px rgba(34, 197, 94, 0.25)',
+            'neon-blue': '0 0 24px rgba(56, 189, 248, 0.25)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background: radial-gradient(circle at 15% 15%, rgba(34, 197, 94, 0.08), transparent 40%),
+                  radial-gradient(circle at 85% 20%, rgba(56, 189, 248, 0.09), transparent 40%),
+                  #070b14;
+      color: #f1f5f9;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Кастомный ползунок таймлайна */
+    input[type="range"].timeline-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: #1e2c48;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].timeline-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.8);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"].timeline-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+    input[type="range"].timeline-slider::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border: none;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.8);
+      cursor: pointer;
+    }
+
+    /* Зона drag-and-drop */
+    .dropzone-active {
+      border-color: #22c55e !important;
+      background-color: rgba(34, 197, 94, 0.1) !important;
+      transform: scale(1.01);
+    }
+
+    /* Анимация пульсации индикатора AI */
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .pulse-dot {
+      animation: pulse-dot 1.6s infinite ease-in-out;
+    }
+
+    /* Плавный градиентный бордер для карточек */
+    .glass-card {
+      background: rgba(13, 19, 34, 0.82);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+  </style>
+</head>
+<body class="font-sans antialiased">
+
+  <!-- Шапка -->
+  <header class="sticky top-0 z-30 border-b border-white/10 bg-dark-950/85 backdrop-blur-md">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div class="flex items-center gap-3">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-neon-green to-neon-blue text-dark-950 shadow-neon-green">
+          <!-- Иконка гантели SVG -->
+          <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-extrabold tracking-tight text-white sm:text-xl">
+            AI <span class="bg-gradient-to-r from-neon-green to-neon-blue bg-clip-text text-transparent">Biceps Coach</span>
+          </h1>
+          <p class="text-xs text-slate-400">Анализ техники подъёма на бицепс по видео</p>
+        </div>
+      </div>
+
+      <!-- Статус движка MediaPipe -->
+      <div id="aiStatusBadge" class="flex items-center gap-2 rounded-full border border-white/10 bg-dark-800/90 px-3 py-1.5 text-xs font-medium text-slate-300">
+        <span id="aiStatusDot" class="h-2.5 w-2.5 rounded-full bg-amber-400 pulse-dot"></span>
+        <span id="aiStatusText">Загрузка AI-модели...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+
+    <!-- Подсказка по ракурсу съёмки -->
+    <section class="mb-6">
+      <div class="flex items-center gap-2.5 rounded-2xl border border-neon-blue/25 bg-neon-blue/10 px-4 py-3 text-xs text-sky-200 sm:text-sm">
+        <svg class="h-5 w-5 shrink-0 text-neon-blue" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span>Совет по съёмке: снимайте видео <b>сбоку</b>, чтобы в кадре были хорошо видны плечо, локоть и запястье — так точнее рассчитывается угол сгибания и выявляется раскачка корпуса.</span>
+      </div>
+    </section>
+
+    <!-- Сетка: Видеоплеер + Панель метрик и Вердикт тренера -->
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+
+      <!-- Левая колонка: Загрузка / Видео с Canvas -->
+      <section class="lg:col-span-8 flex flex-col gap-4">
+
+        <!-- Контейнер загрузки / видео -->
+        <div class="glass-card relative overflow-hidden rounded-3xl p-3 sm:p-4">
+
+          <!-- Зона drag-and-drop (видна, пока видео не загружено) -->
+          <div
+            id="dropZone"
+            class="flex min-h-[340px] sm:min-h-[430px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-600/80 bg-dark-950/60 p-6 text-center transition-all duration-200 cursor-pointer hover:border-neon-green/70"
+          >
+            <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-neon-green/20 to-neon-blue/20 text-neon-green border border-neon-green/30">
+              <svg class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+              </svg>
+            </div>
+            <h2 class="text-lg font-bold text-white sm:text-xl">Перетащите видео сюда</h2>
+            <p class="mt-1.5 max-w-md text-sm text-slate-400">
+              Поддерживаются форматы <span class="text-slate-200 font-medium">.mp4, .webm, .mov</span>. Видео обрабатывается локально в вашем браузере и никуда не отправляется.
+            </p>
+            <label for="videoInput" class="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-neon-green to-neon-blue px-6 py-3 text-sm font-bold text-dark-950 shadow-neon-green transition hover:opacity-95 active:scale-95">
+              <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+              </svg>
+              Выбрать видеофайл
+            </label>
+            <input id="videoInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/*" class="hidden" />
+          </div>
+
+          <!-- Контейнер плеера (скрыт до загрузки видео) -->
+          <div id="playerContainer" class="hidden flex-col gap-3">
+            <div class="relative w-full overflow-hidden rounded-2xl bg-black flex items-center justify-center">
+              <!-- Исходное видео -->
+              <video
+                id="videoElement"
+                class="block w-full max-h-[65vh] object-contain"
+                playsinline
+                muted
+                preload="auto"
+              ></video>
+              <!-- Canvas со скелетом поверх видео -->
+              <canvas
+                id="overlayCanvas"
+                class="pointer-events-none absolute inset-0 h-full w-full"
+              ></canvas>
+
+              <!-- Индикатор паузы поверх видео -->
+              <div id="pausedBadge" class="hidden absolute top-3 left-3 items-center gap-1.5 rounded-full bg-black/70 border border-white/15 px-3 py-1 text-xs font-semibold text-amber-300 backdrop-blur-sm">
+                <span class="h-2 w-2 rounded-full bg-amber-400"></span>
+                ПАУЗА • Скелет зафиксирован
+              </div>
+
+              <!-- Индикатор активного упражнения -->
+              <div class="absolute top-3 right-3 rounded-full bg-black/70 border border-neon-green/40 px-3 py-1 text-xs font-semibold text-neon-green backdrop-blur-sm">
+                Подъём на бицепс
+              </div>
+            </div>
+
+            <!-- Панель управления видео -->
+            <div class="rounded-2xl border border-white/10 bg-dark-950/90 p-3 sm:p-4">
+              <!-- Таймлайн -->
+              <div class="mb-3 flex items-center gap-3">
+                <span id="currentTimeLabel" class="w-11 text-xs font-mono text-slate-300">00:00</span>
+                <input
+                  id="timelineSlider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="0.05"
+                  value="0"
+                  class="timeline-slider"
+                  aria-label="Перемотка видео"
+                />
+                <span id="durationLabel" class="w-11 text-right text-xs font-mono text-slate-400">00:00</span>
+              </div>
+
+              <!-- Кнопки -->
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    id="playPauseBtn"
+                    type="button"
+                    class="inline-flex items-center gap-2 rounded-xl bg-neon-green px-4 py-2.5 text-sm font-bold text-dark-950 shadow-neon-green transition hover:brightness-110 active:scale-95"
+                  >
+                    <svg id="playPauseIcon" class="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+                      <path d="M6 5h4v14H6zm8 0h4v14h-4z"/>
+                    </svg>
+                    <span id="playPauseText">Пауза</span>
+                  </button>
+
+                  <button
+                    id="restartBtn"
+                    type="button"
+                    class="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-dark-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-dark-700 active:scale-95"
+                  >
+                    <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    Начать сначала
+                  </button>
+                </div>
+
+                <label
+                  for="videoInput"
+                  class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-neon-blue/35 bg-neon-blue/10 px-3.5 py-2.5 text-xs font-semibold text-neon-blue transition hover:bg-neon-blue/20"
+                >
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                  </svg>
+                  Другое видео
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Краткая легенда цветов скелета -->
+        <div class="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs text-slate-300">
+          <span class="font-semibold text-white">Обозначения на скелете:</span>
+          <div class="flex flex-wrap items-center gap-4">
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-neon-green"></span> Правильное положение / активная рука</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-neon-blue"></span> Линии скелета</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-red-500"></span> Ошибка в технике</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Правая колонка: Метрики + Вердикт тренера -->
+      <aside class="lg:col-span-4 flex flex-col gap-4">
+
+        <!-- Блок метрик для подъёма на бицепс -->
+        <div id="bicepsMetricsCard" class="glass-card rounded-3xl p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-400">Метрики: Бицепс</h2>
+            <span id="activeArmLabel" class="rounded-full bg-white/5 px-2.5 py-1 text-xs font-medium text-neon-blue">Рука: ожидание</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <!-- Счётчик повторений -->
+            <div class="rounded-2xl border border-white/10 bg-dark-950/70 p-4 text-center">
+              <p class="text-xs font-medium text-slate-400">Повторения</p>
+              <p id="repCountValue" class="mt-1 text-4xl font-black text-neon-green tabular-nums">0</p>
+            </div>
+
+            <!-- Угол локтя -->
+            <div class="rounded-2xl border border-white/10 bg-dark-950/70 p-4 text-center">
+              <p class="text-xs font-medium text-slate-400">Угол локтя</p>
+              <p id="elbowAngleValue" class="mt-1 text-4xl font-black text-neon-blue tabular-nums">—°</p>
+            </div>
+          </div>
+
+          <!-- Текущая фаза -->
+          <div class="mt-3 rounded-2xl border border-white/10 bg-dark-950/70 px-4 py-3 flex items-center justify-between">
+            <span class="text-xs font-medium text-slate-400">Текущая фаза:</span>
+            <span id="phaseValue" class="text-sm font-bold text-white">Ожидание видео</span>
+          </div>
+
+          <!-- Прогресс амплитуды -->
+          <div class="mt-3">
+            <div class="mb-1 flex justify-between text-[11px] text-slate-400">
+              <span>Согнуто (&lt;50°)</span>
+              <span>Амплитуда</span>
+              <span>Разогнуто (&gt;150°)</span>
+            </div>
+            <div class="h-2.5 w-full overflow-hidden rounded-full bg-dark-800">
+              <div id="angleProgressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-neon-green to-neon-blue transition-all duration-75"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Главный блок: ВЕРДИКТ ТРЕНЕРА -->
+        <div id="verdictCard" class="glass-card rounded-3xl p-5 border-white/10 transition-all duration-300">
+          <div class="mb-3 flex items-center justify-between">
+            <h2 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-300">
+              <svg class="h-5 w-5 text-neon-green" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+              Вердикт тренера
+            </h2>
+          </div>
+
+          <div id="verdictHeadline" class="text-xl font-extrabold text-slate-200 leading-snug">
+            Ожидание анализа...
+          </div>
+
+          <div id="verdictDetails" class="mt-3 space-y-2 text-sm text-slate-400">
+            Загрузите видео, и AI-тренер оценит вашу технику выполнения в реальном времени.
+          </div>
+        </div>
+
+        <!-- Памятка по правильной технике -->
+        <div class="glass-card rounded-3xl p-5">
+          <h3 class="mb-2.5 text-sm font-bold text-white">Памятка: Подъём на бицепс</h3>
+          <ul class="space-y-2 text-xs text-slate-300 leading-relaxed">
+            <li class="flex gap-2"><span class="text-neon-green">•</span> Держите локти прижатыми к корпусу, не выводите плечо вперёд.</li>
+            <li class="flex gap-2"><span class="text-neon-green">•</span> Выполняйте движение в полную амплитуду: от &gt;150° внизу до &lt;50° вверху.</li>
+            <li class="flex gap-2"><span class="text-neon-green">•</span> Избегайте раскачки спины и резких рывков.</li>
+          </ul>
+        </div>
+
+      </aside>
+    </div>
+  </main>
+
+  <!-- Контейнер для уведомлений вместо alert() -->
+  <div id="toastBox" class="pointer-events-none fixed bottom-5 left-1/2 z-50 hidden -translate-x-1/2 rounded-xl border border-red-500/40 bg-dark-900/95 px-4 py-3 text-sm font-medium text-red-200 shadow-2xl backdrop-blur-md"></div>
+
+  <script>
+    /**
+     * AI Biceps Coach — Полная логика анализа подъёма на бицепс с MediaPipe Pose
+     */
+
+    // ==========================================
+    // 1. ЭЛЕМЕНТЫ ИНТЕРФЕЙСА
+    // ==========================================
+    const dropZone = document.getElementById('dropZone');
+    const videoInput = document.getElementById('videoInput');
+    const playerContainer = document.getElementById('playerContainer');
+    const videoEl = document.getElementById('videoElement');
+    const canvasEl = document.getElementById('overlayCanvas');
+    const ctx = canvasEl.getContext('2d');
+
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const playPauseIcon = document.getElementById('playPauseIcon');
+    const playPauseText = document.getElementById('playPauseText');
+    const restartBtn = document.getElementById('restartBtn');
+    const timelineSlider = document.getElementById('timelineSlider');
+    const currentTimeLabel = document.getElementById('currentTimeLabel');
+    const durationLabel = document.getElementById('durationLabel');
+    const pausedBadge = document.getElementById('pausedBadge');
+
+    const repCountValue = document.getElementById('repCountValue');
+    const elbowAngleValue = document.getElementById('elbowAngleValue');
+    const phaseValue = document.getElementById('phaseValue');
+    const activeArmLabel = document.getElementById('activeArmLabel');
+    const angleProgressBar = document.getElementById('angleProgressBar');
+
+    const verdictCard = document.getElementById('verdictCard');
+    const verdictHeadline = document.getElementById('verdictHeadline');
+    const verdictDetails = document.getElementById('verdictDetails');
+
+    const aiStatusDot = document.getElementById('aiStatusDot');
+    const aiStatusText = document.getElementById('aiStatusText');
+    const toastBox = document.getElementById('toastBox');
+
+    // ==========================================
+    // 2. СОСТОЯНИЕ ПРИЛОЖЕНИЯ
+    // ==========================================
+    let pose = null;
+    let isPoseReady = false;
+    let isProcessingFrame = false;
+    let animationFrameId = null;
+    let lastLandmarks = null; // Сохраняем для отрисовки на паузе
+    let currentVideoUrl = null;
+    let isSeeking = false;
+
+    // Состояние подсчёта повторений и ошибок для бицепса
+    let bicepsState = {
+      reps: 0,
+      stage: 'down', // 'down' | 'up'
+      lastAngle: null,
+      phase: 'Исходное положение',
+      minAngleInRep: 180,
+      maxAngleInRep: 0,
+      baselineElbowX: null,
+      baselineShoulderX: null,
+      hadCheating: false,
+      hadIncompleteRom: false
+    };
+
+    // Показываем всплывающее уведомление (замена alert)
+    function showToast(message) {
+      toastBox.textContent = message;
+      toastBox.classList.remove('hidden');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => {
+        toastBox.classList.add('hidden');
+      }, 4000);
+    }
+
+    // Форматирование времени mm:ss
+    function formatTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return '00:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    // Расчёт угла между тремя точками A-B-C (вершина в B)
+    function calculateAngle(a, b, c) {
+      const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
+      let angle = Math.abs((radians * 180.0) / Math.PI);
+      if (angle > 180.0) angle = 360.0 - angle;
+      return angle;
+    }
+
+    // Сброс статистики повторений и анализа
+    function resetAnalysisState() {
+      bicepsState = {
+        reps: 0,
+        stage: 'down',
+        lastAngle: null,
+        phase: 'Исходное положение',
+        minAngleInRep: 180,
+        maxAngleInRep: 0,
+        baselineElbowX: null,
+        baselineShoulderX: null,
+        hadCheating: false,
+        hadIncompleteRom: false
+      };
+      repCountValue.textContent = '0';
+      elbowAngleValue.textContent = '—°';
+      phaseValue.textContent = 'Ожидание кадра';
+      angleProgressBar.style.width = '0%';
+
+      setVerdictNeutral('Анализ готов', 'Запустите видео, чтобы увидеть разбор техники подъёма на бицепс.');
+    }
+
+    // ==========================================
+    // 3. БЛОК «ВЕРДИКТ ТРЕНЕРА»
+    // ==========================================
+    function setVerdictNeutral(title, desc) {
+      verdictCard.className = 'glass-card rounded-3xl p-5 border-white/10 transition-all duration-300';
+      verdictHeadline.className = 'text-xl font-extrabold text-slate-200 leading-snug';
+      verdictHeadline.textContent = title;
+      verdictDetails.innerHTML = `<p class="text-slate-400">${desc}</p>`;
+    }
+
+    function setVerdictGood(title, desc) {
+      verdictCard.className = 'glass-card rounded-3xl p-5 border-2 border-neon-green/70 bg-neon-green/10 shadow-neon-green transition-all duration-300';
+      verdictHeadline.className = 'text-2xl font-black text-neon-green leading-snug';
+      verdictHeadline.textContent = title;
+      verdictDetails.innerHTML = `<p class="text-emerald-100/90">${desc}</p>`;
+    }
+
+    function setVerdictErrors(title, errorsList) {
+      verdictCard.className = 'glass-card rounded-3xl p-5 border-2 border-red-500/70 bg-red-500/10 transition-all duration-300';
+      verdictHeadline.className = 'text-xl font-extrabold text-red-400 leading-snug';
+      verdictHeadline.textContent = title;
+      verdictDetails.innerHTML = errorsList
+        .map(err => `
+          <div class="rounded-xl border border-red-500/25 bg-black/30 p-3">
+            <p class="font-bold text-orange-300">${err.issue}</p>
+            <p class="mt-0.5 text-xs text-slate-200">${err.fix}</p>
+          </div>
+        `)
+        .join('');
+    }
+
+    // ==========================================
+    // 5. ИНИЦИАЛИЗАЦИЯ MEDIAPIPE POSE
+    // ==========================================
+    function initMediaPipe() {
+      try {
+        if (typeof Pose === 'undefined') {
+          throw new Error('Библиотека MediaPipe Pose не загружена.');
+        }
+
+        pose = new Pose({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+
+        pose.setOptions({
+          modelComplexity: 1,
+          smoothLandmarks: true,
+          enableSegmentation: false,
+          minDetectionConfidence: 0.5,
+          minTrackingConfidence: 0.5
+        });
+
+        pose.onResults((results) => {
+          isProcessingFrame = false;
+          if (results.poseLandmarks) {
+            lastLandmarks = results.poseLandmarks;
+            renderAndAnalyze(results.poseLandmarks);
+          } else {
+            lastLandmarks = null;
+            clearCanvas();
+            setVerdictNeutral('Тело не обнаружено', 'Убедитесь, что спортсмен хорошо виден в кадре и освещения достаточно.');
+          }
+        });
+
+        isPoseReady = true;
+        aiStatusDot.className = 'h-2.5 w-2.5 rounded-full bg-neon-green';
+        aiStatusText.textContent = 'AI-модель готова';
+      } catch (err) {
+        console.error(err);
+        aiStatusDot.className = 'h-2.5 w-2.5 rounded-full bg-red-500';
+        aiStatusText.textContent = 'Ошибка загрузки AI';
+        showToast('Не удалось загрузить MediaPipe Pose. Проверьте подключение к интернету.');
+      }
+    }
+
+    // Синхронизация размеров canvas с видео
+    function syncCanvasSize() {
+      if (!videoEl.videoWidth || !videoEl.videoHeight) return;
+      if (canvasEl.width !== videoEl.videoWidth || canvasEl.height !== videoEl.videoHeight) {
+        canvasEl.width = videoEl.videoWidth;
+        canvasEl.height = videoEl.videoHeight;
+      }
+    }
+
+    function clearCanvas() {
+      ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    }
+
+    // Отрисовка скелета и запуск анализа для текущего режима
+    function renderAndAnalyze(landmarks) {
+      syncCanvasSize();
+      clearCanvas();
+    // Отрисовка скелета и запуск анализа подъёма на бицепс
+    function renderAndAnalyze(landmarks) {
+      syncCanvasSize();
+      clearCanvas();
+
+      // Отрисовка линий скелета (MediaPipe drawing utils)
+      if (typeof drawConnectors !== 'undefined' && typeof POSE_CONNECTIONS !== 'undefined') {
+        drawConnectors(ctx, landmarks, POSE_CONNECTIONS, {
+          color: '#38bdf8',
+          lineWidth: Math.max(2, canvasEl.width * 0.004)
+        });
+      }
+
+      analyzeBicepsCurl(landmarks);
+    }
+
+    // ==========================================
+    // 6. АНАЛИЗ: ПОДЪЁМ НА БИЦЕПС
+    // ==========================================
+    function analyzeBicepsCurl(lm) {
+      // Выбираем руку, которая лучше видна (выше сумма visibility)
+      const leftVis = (lm[11].visibility || 0) + (lm[13].visibility || 0) + (lm[15].visibility || 0);
+      const rightVis = (lm[12].visibility || 0) + (lm[14].visibility || 0) + (lm[16].visibility || 0);
+      const useLeft = leftVis >= rightVis;
+
+      const shoulder = useLeft ? lm[11] : lm[12];
+      const elbow = useLeft ? lm[13] : lm[14];
+      const wrist = useLeft ? lm[15] : lm[16];
+      const hip = useLeft ? lm[23] : lm[24];
+
+      activeArmLabel.textContent = useLeft ? 'Активная: Левая' : 'Активная: Правая';
+
+      const angle = calculateAngle(shoulder, elbow, wrist);
+      const roundedAngle = Math.round(angle);
+      elbowAngleValue.textContent = `${roundedAngle}°`;
+
+      // Обновляем шкалу амплитуды (инвертировано: 160° -> 0%, 40° -> 100%)
+      const pct = Math.max(0, Math.min(100, ((160 - angle) / (160 - 40)) * 100));
+      angleProgressBar.style.width = `${pct}%`;
+
+      // Определение фазы движения
+      if (angle > 150) {
+        bicepsState.phase = 'Исходное положение';
+      } else if (angle < 50) {
+        bicepsState.phase = 'Верхняя точка';
+      } else if (bicepsState.lastAngle !== null) {
+        bicepsState.phase = angle < bicepsState.lastAngle ? 'Подъём / Сгибание' : 'Опускание / Разгибание';
+      }
+      bicepsState.lastAngle = angle;
+      phaseValue.textContent = bicepsState.phase;
+
+      // Фиксируем базовое положение локтя и плеча в начале подхода
+      if (bicepsState.baselineElbowX === null) {
+        bicepsState.baselineElbowX = elbow.x;
+        bicepsState.baselineShoulderX = shoulder.x;
+      }
+
+      // Отслеживание минимального/максимального угла внутри повторения
+      bicepsState.minAngleInRep = Math.min(bicepsState.minAngleInRep, angle);
+      bicepsState.maxAngleInRep = Math.max(bicepsState.maxAngleInRep, angle);
+
+      // Проверка читинга: смещение плеча или локтя вперёд (раскачка корпуса)
+      const errors = [];
+      const elbowDrift = Math.abs(elbow.x - bicepsState.baselineElbowX);
+      const shoulderDrift = Math.abs(shoulder.x - bicepsState.baselineShoulderX);
+
+      // Если видео не на паузе, проверяем динамические ошибки
+      if (elbowDrift > 0.085 || shoulderDrift > 0.075) {
+        bicepsState.hadCheating = true;
+        errors.push({
+          issue: 'Смещение локтя / раскачка корпуса',
+          fix: 'Прижмите локти к корпусу и зафиксируйте плечи. Работайте только за счёт бицепса, без читинга спиной.'
+        });
+      }
+
+      // Логика подсчёта повторений (>150° разогнуто -> <50° согнуто -> обратно >150°)
+      if (angle > 150) {
+        if (bicepsState.stage === 'up') {
+          bicepsState.reps += 1;
+          repCountValue.textContent = String(bicepsState.reps);
+          // Проверка амплитуды завершённого повторения
+          bicepsState.hadIncompleteRom = bicepsState.minAngleInRep > 55;
+          // Обновляем базовую линию в покое
+          bicepsState.baselineElbowX = elbow.x;
+          bicepsState.baselineShoulderX = shoulder.x;
+          bicepsState.minAngleInRep = 180;
+          bicepsState.maxAngleInRep = 0;
+        }
+        bicepsState.stage = 'down';
+      } else if (angle < 50 && bicepsState.stage === 'down') {
+        bicepsState.stage = 'up';
+      }
+
+      // Проверка неполной амплитуды
+      if (bicepsState.hadIncompleteRom || (bicepsState.phase === 'Верхняя точка' && angle > 55)) {
+        errors.push({
+          issue: 'Неполная амплитуда движения',
+          fix: 'Внизу полностью разгибайте руку (>150°), а вверху доводите кисть выше, чтобы угол локтя был меньше 50°.'
+        });
+      }
+
+      // Рисуем ключевые точки активной руки
+      const hasError = errors.length > 0;
+      const pointColor = hasError ? '#ef4444' : '#22c55e';
+
+      drawJointCircle(shoulder, pointColor);
+      drawJointCircle(elbow, pointColor, 1.3);
+      drawJointCircle(wrist, pointColor);
+      if (hip) drawJointCircle(hip, '#38bdf8', 0.8);
+
+      // Подсвечиваем сегмент плечо-локоть-запястье толще
+      ctx.beginPath();
+      ctx.moveTo(shoulder.x * canvasEl.width, shoulder.y * canvasEl.height);
+      ctx.lineTo(elbow.x * canvasEl.width, elbow.y * canvasEl.height);
+      ctx.lineTo(wrist.x * canvasEl.width, wrist.y * canvasEl.height);
+      ctx.strokeStyle = hasError ? '#ef4444' : '#22c55e';
+      ctx.lineWidth = Math.max(4, canvasEl.width * 0.007);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Подпись угла прямо рядом с локтем на canvas
+      const ex = elbow.x * canvasEl.width;
+      const ey = elbow.y * canvasEl.height;
+      const fontSize = Math.max(16, Math.round(canvasEl.width * 0.032));
+      ctx.font = `800 ${fontSize}px Inter, sans-serif`;
+      const labelText = `${roundedAngle}°`;
+      const textWidth = ctx.measureText(labelText).width;
+
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(ex + 12, ey - fontSize - 6, textWidth + 16, fontSize + 12, 8);
+      ctx.fill();
+      ctx.strokeStyle = hasError ? '#ef4444' : '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = hasError ? '#fca5a5' : '#4ade80';
+      ctx.fillText(labelText, ex + 20, ey - 2);
+
+      // Выводим вердикт тренера
+      if (errors.length === 0) {
+        setVerdictGood(
+          'Техника правильная',
+          'Отличный контроль локтя и корпуса. Продолжайте выполнять подъём плавно в полную амплитуду.'
+        );
+      } else {
+        setVerdictErrors('Обнаружены ошибки в технике:', errors);
+      }
+    }
+
+    // Вспомогательная отрисовка точки сустава
+    function drawJointCircle(point, color, scale = 1) {
+      const x = point.x * canvasEl.width;
+      const y = point.y * canvasEl.height;
+      const r = Math.max(4, canvasEl.width * 0.007) * scale;
+
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#070b14';
+      ctx.stroke();
+    }
+
+    // ==========================================
+    // 8. ЦИКЛ ОБРАБОТКИ КАДРОВ ВИДЕО
+    // ==========================================
+    async function processCurrentFrame() {
+      if (!isPoseReady || !pose || videoEl.readyState < 2 || isProcessingFrame) return;
+      isProcessingFrame = true;
+      try {
+        await pose.send({ image: videoEl });
+      } catch (err) {
+        isProcessingFrame = false;
+        console.error('Ошибка обработки кадра:', err);
+      }
+    }
+
+    function videoLoop() {
+      if (!videoEl.paused && !videoEl.ended) {
+        processCurrentFrame();
+        if (!isSeeking) {
+          timelineSlider.value = videoEl.currentTime;
+          currentTimeLabel.textContent = formatTime(videoEl.currentTime);
+        }
+        animationFrameId = requestAnimationFrame(videoLoop);
+      }
+    }
+
+    function updatePlayPauseUI() {
+      if (videoEl.paused || videoEl.ended) {
+        playPauseText.textContent = 'Продолжить';
+        playPauseIcon.innerHTML = '<path d="M8 5v14l11-7z"/>';
+        pausedBadge.classList.remove('hidden');
+        pausedBadge.classList.add('flex');
+      } else {
+        playPauseText.textContent = 'Пауза';
+        playPauseIcon.innerHTML = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
+        pausedBadge.classList.add('hidden');
+        pausedBadge.classList.remove('flex');
+      }
+    }
+
+    // ==========================================
+    // 9. ЗАГРУЗКА ФАЙЛА И УПРАВЛЕНИЕ ПЛЕЕРОМ
+    // ==========================================
+    function loadVideoFile(file) {
+      if (!file) return;
+      if (!file.type.startsWith('video/')) {
+        showToast('Пожалуйста, выберите видеофайл (.mp4, .webm, .mov).');
+        return;
+      }
+
+      if (currentVideoUrl) {
+        URL.revokeObjectURL(currentVideoUrl);
+      }
+      currentVideoUrl = URL.createObjectURL(file);
+
+      resetAnalysisState();
+      lastLandmarks = null;
+      clearCanvas();
+
+      dropZone.classList.add('hidden');
+      playerContainer.classList.remove('hidden');
+      playerContainer.classList.add('flex');
+
+      videoEl.src = currentVideoUrl;
+      videoEl.load();
+    }
+
+    // Выбор файла через кнопку
+    videoInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) loadVideoFile(file);
+    });
+
+    // Drag-and-drop
+    dropZone.addEventListener('click', () => videoInput.click());
+
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dropZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add('dropzone-active');
+      });
+    });
+
+    ['dragleave', 'drop'].forEach((evt) => {
+      dropZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('dropzone-active');
+      });
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) loadVideoFile(file);
+    });
+
+    // Когда метаданные видео загружены
+    videoEl.addEventListener('loadedmetadata', () => {
+      syncCanvasSize();
+      timelineSlider.max = videoEl.duration || 100;
+      timelineSlider.value = 0;
+      durationLabel.textContent = formatTime(videoEl.duration);
+      currentTimeLabel.textContent = '00:00';
+      // Запускаем видео автоматически
+      videoEl.play().catch(() => {
+        updatePlayPauseUI();
+      });
+    });
+
+    videoEl.addEventListener('play', () => {
+      updatePlayPauseUI();
+      cancelAnimationFrame(animationFrameId);
+      animationFrameId = requestAnimationFrame(videoLoop);
+    });
+
+    videoEl.addEventListener('pause', () => {
+      updatePlayPauseUI();
+      cancelAnimationFrame(animationFrameId);
+      // На паузе скелет остаётся отрисованным на текущем кадре
+      if (lastLandmarks) {
+        renderAndAnalyze(lastLandmarks);
+      }
+    });
+
+    videoEl.addEventListener('ended', () => {
+      updatePlayPauseUI();
+      cancelAnimationFrame(animationFrameId);
+    });
+
+    // Кнопка «Пауза / Продолжить»
+    playPauseBtn.addEventListener('click', () => {
+      if (!videoEl.src) return;
+      if (videoEl.paused || videoEl.ended) {
+        if (videoEl.ended) {
+          videoEl.currentTime = 0;
+          resetAnalysisState();
+        }
+        videoEl.play();
+      } else {
+        videoEl.pause();
+      }
+    });
+
+    // Кнопка «Начать сначала»
+    restartBtn.addEventListener('click', () => {
+      if (!videoEl.src) return;
+      videoEl.currentTime = 0;
+      timelineSlider.value = 0;
+      currentTimeLabel.textContent = '00:00';
+      resetAnalysisState();
+      videoEl.play();
+    });
+
+    // Перемотка по таймлайну
+    timelineSlider.addEventListener('input', () => {
+      isSeeking = true;
+      currentTimeLabel.textContent = formatTime(Number(timelineSlider.value));
+    });
+
+    timelineSlider.addEventListener('change', () => {
+      videoEl.currentTime = Number(timelineSlider.value);
+      isSeeking = false;
+    });
+
+    videoEl.addEventListener('seeked', () => {
+      // Перерисовываем скелет на новом кадре (даже если видео на паузе)
+      processCurrentFrame();
+    });
+
+    // Адаптивное изменение размера окна
+    window.addEventListener('resize', () => {
+      if (lastLandmarks) {
+        renderAndAnalyze(lastLandmarks);
+      }
+    });
+
+    // Старт AI-модели после загрузки страницы
+    window.addEventListener('load', () => {
+      initMediaPipe();
+    });
+  </script>
+</body>
+</html>
